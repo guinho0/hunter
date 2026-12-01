@@ -11,7 +11,7 @@ import plotly.express as px
 import streamlit as st
 
 from hunter import analysis, keywords as kw, locations as loc, profile as prof, ui
-from hunter.linkedin_jobs import EXPERIENCE_LEVELS, Job, collect_jobs
+from hunter.linkedin_jobs import EXPERIENCE_LEVELS, WORK_MODES, Job, collect_jobs
 from hunter.taxonomy import SKILLS, add_custom_skills
 from hunter.ui import COLOR_GAP, COLOR_HAVE
 
@@ -46,15 +46,24 @@ with st.sidebar:
         help="Combine quantas quiser: regiões (Sudeste), estados (ES ou Espírito Santo), "
              "cidades (Vitória, ES) ou qualquer lugar que o LinkedIn conheça. Digite e tecle Enter "
              "para usar algo fora da lista. Regiões são buscadas estado por estado.")
-    include_remote = st.checkbox("Incluir vagas remotas de todo o Brasil",
-                                 help="Útil quando você escolhe uma cidade ou estado e também aceita "
-                                      "trabalhar remoto para empresas de outros lugares.")
+    modes = st.pills("Modalidade", list(WORK_MODES), selection_mode="multi",
+                     help="Deixe sem seleção para trazer todas. O LinkedIn não filtra modalidade "
+                          "em buscas sem login: o app busca vagas que citam a modalidade e confere "
+                          "no título e na descrição de cada uma.")
+    remote_anywhere = keep_unknown = False
+    if modes and len(modes) < len(WORK_MODES):
+        if "Remoto" in modes and places != [loc.BRAZIL]:
+            remote_anywhere = st.checkbox(
+                "Remotas de qualquer lugar do Brasil",
+                help="Busca as vagas remotas no Brasil todo, não só nas localidades escolhidas.")
+        keep_unknown = st.checkbox("Manter vagas que não dizem a modalidade",
+                                   help="Muitas vagas não citam remoto, híbrido ou presencial.")
     levels = st.multiselect("Nível de experiência", list(EXPERIENCE_LEVELS), ["Júnior (entry level)"])
     period = st.selectbox("Data de publicação", list(PERIODS), index=3,
                           help="Filtra pela data em que a vaga foi publicada no LinkedIn.")
     last_days = PERIODS[period]
     with st.expander("Opções avançadas"):
-        max_jobs = st.slider("Quantidade de vagas", 10, 200, 50, step=10,
+        max_jobs = st.slider("Quantidade de vagas", 10, 500, 50, step=10,
                              help="Dividida entre as localidades (mínimo 10 por localidade). Cada vaga "
                                   "leva ~2s na primeira vez; depois fica em cache.")
         custom = st.text_input("Skills extras para rastrear", placeholder="ex.: Kedro, Metabase",
@@ -76,17 +85,19 @@ with st.sidebar:
 
 if run:
     bar = st.progress(0.0, "Buscando vagas no LinkedIn…")
-    jobs, searched, missing = collect_jobs(
+    jobs, searched, missing, dropped = collect_jobs(
         keywords, places, [EXPERIENCE_LEVELS[l] for l in levels], max_jobs, last_days,
-        include_remote,
+        modes, remote_anywhere, keep_unknown,
         progress=lambda i, n, j: bar.progress(i / n, f"Lendo vaga {i}/{n}: {j.title[:60]}"),
     )
     bar.empty()
     if missing:
         st.warning(f"O LinkedIn não reconheceu: {', '.join(missing)}. "
                    "Tente outro nome ou o formato 'Cidade, UF'.")
+    if dropped:
+        st.toast(f"{dropped} vagas descartadas por serem de outra modalidade.")
     query = (f"{keywords} · {', '.join(searched)} · {', '.join(levels) or 'todos os níveis'}"
-             f" · {period.lower()}")
+             f" · {', '.join(modes).lower() or 'todas as modalidades'} · {period.lower()}")
     st.session_state["jobs"], st.session_state["query"] = jobs, query
     if jobs:
         SEARCHES_DIR.mkdir(parents=True, exist_ok=True)
@@ -175,6 +186,7 @@ with tab_market:
 
             with st.expander(f"Ver as {len(jobs_df)} vagas"):
                 view = jobs_df.assign(skills=jobs_df["skills"].map(", ".join)).drop(columns=["job_id", "Descrição"])
+                view.insert(0, "#", range(1, len(view) + 1))
                 st.dataframe(view, hide_index=True, width="stretch",
                              column_config={"Link": st.column_config.LinkColumn("Link")})
             with st.expander("Onde estão as vagas"):

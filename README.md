@@ -62,8 +62,11 @@ streamlit run app.py
 
 ## Como usar
 
-1. **Mercado**: informe cargo, localidade, nível e data de publicação (últimas 24 horas,
-   última semana, último mês, últimos 3 meses ou qualquer data) e clique em **Buscar vagas**. A localidade aceita
+1. **Mercado**: informe cargo, localidade, modalidade (remoto, híbrido, presencial), nível e data
+   de publicação (últimas 24 horas, última semana, último mês, últimos 3 meses ou qualquer data) e
+   clique em **Buscar vagas**. Com "Remoto" marcado, dá para buscar as remotas no Brasil todo. A
+   modalidade é conferida no título e na descrição de cada vaga, porque o LinkedIn não filtra
+   modalidade sem login. A localidade aceita
    várias opções combinadas: `Brasil`, regiões (`Sudeste`), estados (`ES` ou `Espírito Santo`),
    cidades (`Vitória, ES`) ou qualquer lugar que o LinkedIn conheça (`Lisboa`). Depois, refine por
    nível, região, estado e modalidade. Use o filtro "nível pelo título": o filtro de nível do

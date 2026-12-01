@@ -146,41 +146,61 @@ def _parse_card(card) -> Job | None:
     )
 
 
+# Termo somado ao cargo na busca de cada modalidade. O filtro de modalidade do LinkedIn
+# (f_WT) é ignorado sem login, então a busca puxa vagas que citam a modalidade e o
+# filtro final é feito pela detecção no texto (locations.work_mode).
+WORK_MODES = {"Remoto": "remoto", "Híbrido": "híbrido", "Presencial": "presencial"}
+
+
 def collect_jobs(keywords: str, places: list[str], experience: list[str], max_jobs: int,
-                 last_days: int | None = None, include_remote: bool = False,
+                 last_days: int | None = None, modes: list[str] | None = None,
+                 remote_anywhere: bool = False, keep_unknown_mode: bool = False,
                  progress: Callable[[int, int, Job], None] | None = None,
-                 ) -> tuple[list[Job], list[str], list[str]]:
+                 ) -> tuple[list[Job], list[str], list[str], int]:
     """Busca em cada localidade (cidade, estado, sigla, região...) e junta sem duplicar.
 
-    `max_jobs` é dividido entre as localidades (mínimo 10 em cada). Com `include_remote`,
-    também busca vagas remotas no Brasil todo; as que não forem remotas são descartadas.
-    Retorna (vagas, localidades buscadas, termos que o LinkedIn não reconheceu).
+    `max_jobs` é dividido entre as buscas (mínimo 10 em cada). Com `modes` (Remoto, Híbrido,
+    Presencial), só ficam as vagas dessas modalidades; `keep_unknown_mode` mantém as que não
+    dizem a modalidade. Com `remote_anywhere`, as vagas remotas são buscadas no Brasil todo,
+    não só nas localidades escolhidas.
+    Retorna (vagas, localidades buscadas, termos não reconhecidos, vagas descartadas pela modalidade).
     """
     client = LinkedInClient()
     geos, missing = locations.resolve(client, places)
-    if not geos and not include_remote:
+    modes = [m for m in (modes or []) if m in WORK_MODES]
+    filtering = bool(modes) and len(modes) < len(WORK_MODES)
+    remote_anywhere = remote_anywhere and filtering and "Remoto" in modes
+    if not geos:
         geos = [("Brasil", locations.BRAZIL_GEO_ID)]
-    per_place = max(10, math.ceil(max_jobs / (len(geos) + include_remote)))
+
+    # (rótulo, geoId, termo de busca) de cada busca a fazer
+    plan: list[tuple[str, str, str]] = []
+    for mode in (modes if filtering else [None]):
+        term = f"{keywords} {WORK_MODES[mode]}" if mode else keywords
+        if mode == "Remoto" and remote_anywhere:
+            plan.append(("Brasil", locations.BRAZIL_GEO_ID, term))
+        else:
+            plan += [(label, geo_id, term) for label, geo_id in geos]
+    # Com filtro, cerca de metade das vagas lidas é descartada: busca o dobro.
+    per_search = max(10, math.ceil(max_jobs * (2 if filtering else 1) / len(plan)))
 
     cards: dict[str, Job] = {}
-    for label, geo_id in geos:
-        for job in client.search(keywords, label, experience, per_place, last_days, geo_id):
+    for label, geo_id, term in plan:
+        for job in client.search(term, label, experience, per_search, last_days, geo_id):
             cards.setdefault(job.job_id, job)
-    remote_only: set[str] = set()
-    if include_remote:
-        for job in client.search(f"{keywords} remoto", "Brasil", experience, per_place,
-                                 last_days, locations.BRAZIL_GEO_ID):
-            if job.job_id not in cards:
-                cards[job.job_id] = job
-                remote_only.add(job.job_id)
 
-    jobs = []
+    jobs, dropped = [], 0
+    accepted = set(modes) | ({"Não informado"} if keep_unknown_mode else set())
     for i, job in enumerate(cards.values(), 1):
         job = client.fill_description(job)
-        if job.description and (job.job_id not in remote_only
-                                or locations.work_mode(job.title, job.description) == "Remoto"):
-            jobs.append(job)
+        if job.description:
+            if not filtering or locations.work_mode(job.title, job.description) in accepted:
+                jobs.append(job)
+            else:
+                dropped += 1
         if progress:
             progress(i, len(cards), job)
-    labels = [label for label, _ in geos] + (["Remoto (Brasil)"] if include_remote else [])
-    return jobs, labels, missing
+    labels = [label for label, _ in geos] if modes != ["Remoto"] or not remote_anywhere else []
+    if remote_anywhere:
+        labels.append("remotas de todo o Brasil")
+    return jobs, labels, missing, dropped
